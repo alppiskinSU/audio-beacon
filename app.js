@@ -35,7 +35,7 @@ async function start() {
   trail = [];
   run = { mode, leg, beacon, source, condition: value('condition'), nav: new Navigator(leg), filter: new LevelFilter(), movement: new MovementEstimator(),
     log: new Log({ participant: form.participant.value.trim(), mode, leg: leg.name, condition: value('condition') }), pending: null, last: performance.now(), t: 0, state: {}, quiet: false };
-  document.querySelector('input[name=level][value=auto]').checked = true; $('halt').textContent = 'Stop walking'; $('rating').hidden = true;
+  document.querySelector('input[name=level][value=auto]').checked = true; $('halt').textContent = 'Stop walking'; $('rating').hidden = $('noteBox').hidden = true;
   run.timer = setInterval(tick, 100);
   run.log.row(0, {}, 'start', navigator.userAgent);
   $('go').disabled = false; syncUi(); tick();
@@ -53,7 +53,14 @@ function tick() {
   const now = performance.now(), dt = Math.min(0.5, (now - run.last) / 1000); run.last = now;
   const steps = run.mode === 'sim' ? Math.ceil(sim.factor / 2) : 1; // keep steps short when time runs fast
   for (let i = 0; i < steps && run; i++) { run.source.step(dt / steps); update(); }
-  if (run) { show(); draw(); }
+  if (!run) return;
+  if (run.beacon.playing === !!run.silent) soundChanged();
+  show(); draw();
+}
+
+function soundChanged() { // the phone stopped the sound, or it came back
+  run.silent = !run.beacon.playing; run.log.row(run.t, run.state, run.silent ? 'sound_lost' : 'sound_back');
+  message(run.silent ? 'The phone stopped the sound. Tap anywhere to bring it back.' : '');
 }
 
 function update() {
@@ -62,7 +69,7 @@ function update() {
   run.t = r.t; run.reading = r;
   if (r.stale !== run.quiet) { run.quiet = r.stale; run.log.row(r.t, run.state, r.stale ? 'gps_lost' : 'gps_back', r.accuracy); }
   if (r.stale) { run.beacon.set(null); run.cue = null; return; }      // a wrong direction is worse than silence
-  const out = run.nav.update(r.t, r.pos, r.heading), choice = value('level');
+  const out = run.nav.update(r.t, r.pos, r.heading, r.speed), choice = value('level');
   const raw = choice === 'auto' ? run.movement.update(r.t, r.speed, out) : choice;
   // The experimenter's choice applies at once; the automatic one is held for the dwell time.
   const level = choice === 'auto' ? run.filter.update(r.t, raw) : (run.filter.level = raw);
@@ -70,9 +77,9 @@ function update() {
   Object.assign(run, { out, level, cue });
   run.beacon.set(cue, out.angle);
   const f = (x, d) => x == null || x === Infinity ? '' : x.toFixed(d);
-  run.state = { lat: f(r.pos[0], 6), lon: f(r.pos[1], 6), accuracy: f(r.accuracy, 1), speed: f(r.speed, 2), heading: f(r.heading, 0), heading_source: r.headingSource,
+  run.state = { lat: f(r.pos[0], 6), lon: f(r.pos[1], 6), accuracy: f(r.accuracy, 1), speed: f(r.speed, 2), compass: f(r.compass, 0), course: f(r.course, 0), heading: f(r.heading, 0), heading_source: r.headingSource,
     target: out.index + (out.target.name ? ' ' + out.target.name : ''), distance: f(out.distance, 1), angle: f(out.angle, 0), off_course: +out.offCourse,
-    junction_distance: f(out.junctionDistance, 0), along: f(out.along, 1), off_path: f(out.offPath, 1),
+    turn_distance: f(out.turnDistance, 0), along: f(out.along, 1), off_path: f(out.offPath, 1),
     level, level_source: choice === 'auto' ? 'movement' : 'manual', strategy: cue.strategy, rate: cue.rate, gain_db: f(cue.gainDb, 1) };
   if (run.lastStrategy !== cue.strategy) { run.log.row(r.t, run.state, 'cue', cue.strategy); run.lastStrategy = cue.strategy; }
   for (const p of out.reached) { run.log.row(r.t, run.state, 'reached', `${p.index} ${p.name ?? 'guide point'} (${p.how})`); if (p.name) askRating(p); }
@@ -100,7 +107,12 @@ form.onchange = () => { if (!run) { trail = []; syncUi(); draw(); } };
 $('turn').onclick = () => { run.source.wrongTurn(); run.log.row(run.t, run.state, 'sim_wrong_turn'); };
 $('halt').onclick = () => { const s = run.source; s.stopped = !s.stopped; $('halt').textContent = s.stopped ? 'Keep walking' : 'Stop walking'; };
 for (const k of ['noise', 'factor']) $(k).oninput = e => { sim[k] = +e.target.value; $(k + 'Out').textContent = e.target.value; };
-$('mark').onclick = () => { const { log, t, state } = run, text = prompt('Note for the log (what happened?)'); if (text) log.row(t, state, 'note', text); };
+// Not prompt(): on the iPhone it freezes the page and cuts the sound.
+$('mark').onclick = () => { noteAt = { t: run.t, state: run.state }; $('noteBox').hidden = !$('noteBox').hidden; };
+let noteAt = null; // where the note was opened, not where typing ended
+function saveNote(text) { if (text && run) run.log.row(noteAt.t, noteAt.state, 'note', text); $('noteText').value = ''; $('noteText').blur(); $('noteBox').hidden = true; }
+$('noteBox').onsubmit = e => { e.preventDefault(); saveNote($('noteText').value.trim()); };
+$('noteBox').onclick = e => { if (e.target.className === 'quick') saveNote(e.target.textContent); };
 $('hide').onclick = () => { $('cover').hidden = false; };
 $('cover').ondblclick = () => { $('cover').hidden = true; };
 $('save').onclick = () => exportCsv(finished);
@@ -115,7 +127,7 @@ function show() {
   $('sNext').textContent = out.target.name ?? 'bend';
   $('sDist').textContent = `${Math.round(out.distance)} m`;
   $('sAngle').textContent = out.angle == null ? 'unknown' : Math.abs(out.angle) < 8 ? 'ahead' : `${Math.round(Math.abs(out.angle))}° ${out.angle > 0 ? 'right' : 'left'}`;
-  $('sLevel').textContent = run.level; $('sCue').textContent = `${cue.strategy} · ${cue.rate}/s`;
+  $('sLevel').textContent = run.level; $('sWhy').textContent = cue.why; $('sCue').textContent = `${cue.strategy} · ${cue.rate}/s`;
 }
 
 // ---- map (drawn from the stored route data; nothing is requested from a map server) ----
@@ -144,11 +156,14 @@ function draw() {
   }
   g.font = '600 13px system-ui, sans-serif'; g.textBaseline = 'middle';
   const names = [{ pos: leg.path[0], name: 'Start: ' + ROUTE.waypoints.reduce((a, b) => Math.hypot(...offset(b.pos, leg.path[0])) < Math.hypot(...offset(a.pos, leg.path[0])) ? b : a).name }, ...leg.targets.filter(t => t.name)];
+  const taken = [];
   names.forEach(t => {
-    const [x, y] = xy(t.pos), w = g.measureText(t.name).width, right = x + 14 + w < W - 4;
+    const [x, y] = xy(t.pos), w = g.measureText(t.name).width, right = x + 14 + w < W - 4, left = right ? x + 13 : x - 13 - w;
+    let ty = y; while (taken.some(b => left < b.x + b.w && b.x < left + w && Math.abs(ty - b.y) < 16)) ty += 17; // labels must not overlap
+    taken.push({ x: left, w, y: ty });
     g.fillStyle = '#1f2a44'; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill();
     g.textAlign = right ? 'left' : 'right'; g.lineWidth = 4; g.strokeStyle = 'rgba(238,240,244,.9)';
-    g.strokeText(t.name, x + (right ? 13 : -13), y); g.fillText(t.name, x + (right ? 13 : -13), y);
+    g.strokeText(t.name, x + (right ? 13 : -13), ty); g.fillText(t.name, x + (right ? 13 : -13), ty);
   });
   if (run?.reading) {
     const [x, y] = xy(run.reading.pos), h = run.reading.heading;

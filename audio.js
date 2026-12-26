@@ -7,6 +7,8 @@ export class Beacon {
     // On iPhone this keeps the sound on when the ring/silent switch is set to silent.
     if (navigator.audioSession) navigator.audioSession.type = 'playback';
     this.ctx = new AudioContext();
+    this.wake = () => { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); };
+    for (const e of ['pointerup', 'visibilitychange']) document.addEventListener(e, this.wake); // iOS stops the sound for calls, dialogs, lock screen
     await this.ctx.resume();
     const res = await fetch('sonar_ping.wav');
     if (!res.ok) throw new Error('sonar_ping.wav could not be loaded');
@@ -17,6 +19,7 @@ export class Beacon {
     this.cue = null; this.next = 0; this.count = 0;
     this.timer = setInterval(() => this.#schedule(), 40);
   }
+  get playing() { return this.ctx?.state === 'running'; }
   /** cue: {rate, gainDb, pattern} or null for silence. angle: degrees, + is right, null = unknown (centred). */
   set(cue, angle) {
     this.cue = cue;
@@ -41,5 +44,7 @@ export class Beacon {
     const gain = new GainNode(this.ctx, { gain: 10 ** (this.cue.gainDb / 20) });
     src.connect(gain).connect(this.panner); src.start(at); this.count++;
   }
-  async stop() { clearInterval(this.timer); await this.ctx?.close(); this.ctx = null; }
+  async stop() {
+    clearInterval(this.timer); for (const e of ['pointerup', 'visibilitychange']) document.removeEventListener(e, this.wake);
+    await this.ctx?.close(); this.ctx = null; }
 }

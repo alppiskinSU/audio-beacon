@@ -38,9 +38,13 @@ export class PhoneSensors {
   /** Must be called from a tap: iOS only then shows the motion permission question. */
   async start() {
     if (!window.isSecureContext) throw new Error('GPS needs an https:// address. Open the hosted page, not a local file.');
+    // The compass is always recorded, also when the phone is in a pocket and only GPS steers the sound.
+    const ask = window.DeviceOrientationEvent?.requestPermission;
+    const allowed = ask ? DeviceOrientationEvent.requestPermission().then(r => r === 'granted', () => false) : null;
     if (this.opts.headingMode === 'compass') {
-      const ask = window.DeviceOrientationEvent?.requestPermission;
-      if (ask && await DeviceOrientationEvent.requestPermission() !== 'granted') throw new Error('Motion & orientation access was refused. Reload the page and allow it.');
+      if (ask && !await allowed) throw new Error('Motion & orientation access was refused. Reload the page and allow it.');
+    }
+    if (!ask || await allowed) {
       this.onTilt = e => {
         if (e.webkitCompassHeading == null || e.webkitCompassAccuracy < 0) return;
         const h = wrap360(e.webkitCompassHeading + DECLINATION);
@@ -60,10 +64,14 @@ export class PhoneSensors {
   get reading() {
     if (!this.fix) return null;
     const now = performance.now(), { pos, accuracy, course } = this.fix, speed = this.fix.speed ?? 0;
+    const moving = course != null && !Number.isNaN(course) && course >= 0 && speed > 0.7;
+    if (moving) this.lastCourse = course;
+    const compass = this.compass && now - this.compass.at < 2000 ? this.compass.h : null;
     let heading = null, headingSource = 'none';
-    if (this.opts.headingMode === 'compass' && this.compass && now - this.compass.at < 2000) { heading = this.compass.h; headingSource = 'compass'; }
-    else if (course != null && !Number.isNaN(course) && speed > 0.7) { heading = course; headingSource = 'gps'; }
-    return { t: (now - this.t0) / 1000, pos, accuracy, speed, heading, headingSource, compassAccuracy: this.compass?.acc,
+    if (this.opts.headingMode === 'compass' && compass != null) { heading = compass; headingSource = 'compass'; }
+    else if (moving) { heading = course; headingSource = 'gps'; }
+    else if (this.lastCourse != null) { heading = this.lastCourse; headingSource = 'gps_held'; } // standing: GPS has no direction, keep the last one
+    return { t: (now - this.t0) / 1000, pos, accuracy, speed, heading, headingSource, compass, course: moving ? course : null,
       stale: now - this.fix.at > 20000 || accuracy > 35 };
   }
   stop() {

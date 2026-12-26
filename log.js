@@ -1,6 +1,6 @@
 // Session log: one row per second plus one row per event, kept in localStorage so a crash loses nothing.
-export const COLUMNS = ['time', 't', 'participant', 'mode', 'leg', 'condition', 'event', 'value', 'lat', 'lon', 'accuracy', 'speed',
-  'heading', 'heading_source', 'target', 'distance', 'angle', 'off_course', 'junction_distance', 'along', 'off_path',
+export const COLUMNS = ['time', 't', 'participant', 'mode', 'leg', 'condition', 'event', 'value', 'lat', 'lon', 'accuracy', 'speed', 'compass', 'course',
+  'heading', 'heading_source', 'target', 'distance', 'angle', 'off_course', 'turn_distance', 'along', 'off_path',
   'level', 'level_source', 'strategy', 'rate', 'gain_db'];
 const KEY = 'aan-session', csv = v => v == null ? '' : /[",\n]/.test(v = String(v)) ? `"${v.replaceAll('"', '""')}"` : v;
 
@@ -22,7 +22,7 @@ export class Log {
 }
 
 export async function exportCsv({ name, csv }) {
-  const file = new File([csv], name, { type: 'text/csv' });
+  const file = new File(['\ufeff' + csv], name, { type: 'text/csv' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) { // iPhone: share sheet
     try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }

@@ -3,12 +3,14 @@
 
 export const CONFIG = {
   captureRadius: 9,        // m, waypoint counts as reached (D6: 8-10 m, to be set from our GPS data)
-  offCourseOn: 25,         // deg, corrective cue starts above this heading error ...
-  offCourseOff: 15,        // ... and stops below this one (hysteresis)
+  offCourseOn: 45,         // deg, corrective cue starts above this heading error (25 was too strict: a hand-held phone sways 25-38 deg) ...
+  offCourseOff: 30,        // ... and stops below this one (hysteresis)
   offCourseHold: 2,        // s, the error must last this long first
+  onPathDistance: 12,      // m, closer to the path than this and facing along it is never "off course"
   turnTime: 5,             // s after the beacon moves to a new point, to let the user turn before correcting
   calmDistance: 25,        // m, calmer cue when a named waypoint is closer than this
-  junctionDistance: 20,    // m, one step more emphasis when a junction is closer than this
+  turnDistance: 20,        // m, one step more emphasis when a turn is closer than this
+  turnAngle: 35,           // deg, a bend sharper than this counts as a turn
   levelDwell: 6,           // s, a workload level is kept at least this long
   walkingSpeed: 0.5,       // m/s, below this the user counts as standing
 };
@@ -71,13 +73,14 @@ export class Navigator {
     let from = 0;
     this.targets = leg.targets.map(t => { const along = this.path.project(t.pos, from).along; from = along; return { ...t, along }; });
     this.targets.at(-1).along = this.path.length;
-    from = 0;
-    this.junctions = leg.junctions.map(j => (from = this.path.project(j, from).along));
+    const points = [leg.path[0], ...leg.targets.map(t => t.pos)];
+    this.turns = this.targets.filter((_, i) => i < this.targets.length - 1 &&
+      Math.abs(wrap180(bearing(points[i + 1], points[i + 2]) - bearing(points[i], points[i + 1]))) > this.cfg.turnAngle).map(t => t.along);
     this.index = 0; this.along = 0; this.offCourse = false; this.errorSince = null; this.graceUntil = -Infinity; this.finished = false;
   }
   get target() { return this.targets[this.index]; }
   /** t in seconds, pos [lat, lon], heading in degrees or null when unknown. */
-  update(t, pos, heading) {
+  update(t, pos, heading, speed = Infinity) {
     const { cfg } = this, reached = [];
     // The window lets progress move on without jumping to a part of the leg that runs nearby.
     const pr = this.path.project(pos, Math.max(0, this.along - 30), this.along + 60);
@@ -93,16 +96,21 @@ export class Navigator {
     }
     const dist = distance(pos, this.target.pos);
     const angle = heading == null ? null : wrap180(bearing(pos, this.target.pos) - heading);
-    const err = angle == null ? 0 : Math.abs(angle);
+    let err = angle == null ? 0 : Math.abs(angle);
+    // On a wide path the beacon can be well to one side of someone who is walking correctly, so the
+    // direction of the path just ahead counts too. Standing still (looking around, rating) is not an error.
+    if (angle != null && pr.off < cfg.onPathDistance)
+      for (let s = 2; s <= 15; s += 3) err = Math.min(err, Math.abs(wrap180(this.path.at(this.along + s).heading - heading)));
+    if (speed < cfg.walkingSpeed) err = 0;
     if (this.offCourse) { if (err < cfg.offCourseOff) { this.offCourse = false; this.errorSince = null; } }
     else if (err > cfg.offCourseOn && t >= this.graceUntil) {
       this.errorSince ??= t;
       if (t - this.errorSince >= cfg.offCourseHold) this.offCourse = true;
     } else this.errorSince = null;
-    const ahead = this.junctions.find(j => j > this.along);
+    const ahead = this.turns.find(j => j > this.along);
     return { target: this.target, index: this.index, distance: dist, angle, offCourse: this.offCourse, reached,
       finished: this.finished, along: this.along, offPath: pr.off,
-      junctionDistance: ahead == null ? Infinity : ahead - this.along };
+      turnDistance: ahead == null ? Infinity : ahead - this.along };
   }
 }
 
@@ -126,20 +134,20 @@ export class MovementEstimator {
   }
 }
 
-const capped = (strategy, cue) => ({ strategy, rate: cue.rate, pattern: cue.pattern, gainDb: Math.min(MAX_GAIN_DB, cue.gainDb) });
+const capped = (strategy, cue, why) => ({ strategy, why, rate: cue.rate, pattern: cue.pattern, gainDb: Math.min(MAX_GAIN_DB, cue.gainDb) });
 
-/** Adaptive condition: corrective > calm near a named waypoint > workload level (+1 step near a junction). */
+/** Adaptive condition: corrective > calm near a named waypoint > workload level (+1 step near a turn). */
 export function adaptiveCue(level, nav, config = {}) {
   const cfg = { ...CONFIG, ...config };
-  if (nav.offCourse) return capped('corrective', CUES.corrective);
-  if (nav.target.name && nav.distance < cfg.calmDistance) return capped('calm', CUES.calm);
-  const step = Math.min(2, LEVELS.indexOf(level) + (nav.junctionDistance < cfg.junctionDistance ? 1 : 0));
+  if (nav.offCourse) return capped('corrective', CUES.corrective, 'wrong way');
+  if (nav.target.name && nav.distance < cfg.calmDistance) return capped('calm', CUES.calm, 'almost there');
+  const turn = nav.turnDistance < cfg.turnDistance, step = Math.min(2, LEVELS.indexOf(level) + (turn ? 1 : 0));
   const strategy = ['subtle', 'normal', 'emphasised'][step];
-  return capped(strategy, CUES[strategy]);
+  return capped(strategy, CUES[strategy], [turn && 'turn ahead', level !== 'low' && `${level} workload`].filter(Boolean).join(', ') || 'all fine');
 }
 
 /** Static condition: one rate, louder as the target gets closer, blind to the user's state. */
 export function staticCue(nav) {
   const near = 1 - Math.min(1, nav.distance / 60);
-  return capped('static', { rate: 1.1, gainDb: -15 + 12 * near, pattern: 'single' });
+  return capped('static', { rate: 1.1, gainDb: -15 + 12 * near, pattern: 'single' }, 'distance only');
 }

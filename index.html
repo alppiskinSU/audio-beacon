@@ -69,13 +69,17 @@
       <label class="row"><span>Time: <b id="factorOut">1</b>× real speed</span><input type="range" id="factor" min="1" max="10" value="1"></label>
     </div>
     <div class="pair"><button id="mark">Add note</button><button id="hide">Hide screen</button></div>
+    <form id="noteBox" hidden>
+      <div class="pair"><button type="button" class="quick">Wrong direction</button><button type="button" class="quick">Confusing sound</button><button type="button" class="quick">Obstacle</button></div>
+      <div class="pair"><input type="text" id="noteText" placeholder="or type a note" autocomplete="off"><button>Save</button></div>
+    </form>
   </section>
   <button id="save" hidden style="width:100%">Save log (CSV)</button>
 </aside>
 <main>
   <canvas id="map" aria-label="Map of the route"></canvas>
   <div id="status" hidden><dl>
-    <dt>Next</dt><dd id="sNext"></dd><dt>Distance</dt><dd id="sDist"></dd><dt>Direction</dt><dd id="sAngle"></dd>
+    <dt>Why</dt><dd id="sWhy"></dd><dt>Next</dt><dd id="sNext"></dd><dt>Distance</dt><dd id="sDist"></dd><dt>Direction</dt><dd id="sAngle"></dd>
     <dt>Workload</dt><dd id="sLevel"></dd><dt>Cue</dt><dd id="sCue"></dd><dt>GPS</dt><dd id="sGps"></dd></dl></div>
   <div id="rating" hidden><b id="ratingTitle"></b><div class="pair" id="ratingButtons"></div><small><span>1 = no mental effort</span><span>5 = very high</span></small></div>
   <button id="cover" hidden>Screen hidden for the participant.<br>Double-tap to show it.</button>
