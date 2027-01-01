@@ -19,7 +19,7 @@
   .seg input:checked + span { background:var(--ink); color:#fff; } .seg input:focus-visible + span { outline:2px solid var(--teal); outline-offset:-3px; }
   .seg input:disabled:not(:checked) + span { opacity:.4; }
   label.row { display:block; margin-bottom:10px; } input[type=text] { width:100%; padding:9px; font-size:16px; border:1px solid var(--line); border-radius:8px; }
-  input[type=range] { width:100%; }
+  input[type=range], textarea { width:100%; } details { margin-bottom:12px; } summary { font-size:14px; cursor:pointer; padding:4px 0; } textarea { font:16px ui-monospace, monospace; padding:9px; border:1px solid var(--line); border-radius:8px; }
   button { font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); cursor:pointer; }
   button.main { width:100%; background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; font-size:17px; padding:13px; }
   .pair { display:flex; gap:8px; margin:8px 0; } .pair button { flex:1; }
@@ -54,6 +54,9 @@
       <label><input type="radio" name="headingMode" value="compass" checked><span>Phone in hand</span></label>
       <label><input type="radio" name="headingMode" value="gps"><span>Phone in pocket</span></label></div></fieldset>
     <label class="row"><span>Participant code (no names)</span><input type="text" name="participant" value="TEST" maxlength="12" autocomplete="off" pattern="[A-Za-z0-9_\-]+" required></label>
+    <details class="row"><summary>Heart rate: <span id="calState"></span></summary>
+      <textarea id="calText" rows="4" placeholder="Paste the text of person.json here" autocomplete="off" spellcheck="false"></textarea>
+      <div class="pair"><button type="button" id="calSave">Use calibration</button><button type="button" id="calClear">Remove</button></div></details>
     <button class="main" id="go">Start</button>
   </form>
   <div id="msg" role="alert" hidden></div>
@@ -80,7 +83,7 @@
   <canvas id="map" aria-label="Map of the route"></canvas>
   <div id="status" hidden><dl>
     <dt>Why</dt><dd id="sWhy"></dd><dt>Next</dt><dd id="sNext"></dd><dt>Distance</dt><dd id="sDist"></dd><dt>Direction</dt><dd id="sAngle"></dd>
-    <dt>Workload</dt><dd id="sLevel"></dd><dt>Cue</dt><dd id="sCue"></dd><dt>GPS</dt><dd id="sGps"></dd></dl></div>
+    <dt>Workload</dt><dd id="sLevel"></dd><dt>Cue</dt><dd id="sCue"></dd><dt>GPS</dt><dd id="sGps"></dd><dt>Heart</dt><dd id="sHr"></dd></dl></div>
   <div id="rating" hidden><b id="ratingTitle"></b><div class="pair" id="ratingButtons"></div><small><span>1 = no mental effort</span><span>5 = very high</span></small></div>
   <button id="cover" hidden>Screen hidden for the participant.<br>Double-tap to show it.</button>
 </main>

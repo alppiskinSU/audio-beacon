@@ -3,6 +3,7 @@ import { Navigator, LevelFilter, MovementEstimator, adaptiveCue, staticCue, offs
 import { Beacon } from './audio.js';
 import { SimWalker, PhoneSensors } from './sources.js';
 import { Log, exportCsv } from './log.js';
+import { HeartRate, WorkloadEstimator, parsePerson } from './hr.js';
 
 const $ = id => document.getElementById(id), form = $('setup');
 const value = name => document.querySelector(`input[name=${name}]:checked`).value;
@@ -12,6 +13,22 @@ $('ratingButtons').innerHTML = [1, 2, 3, 4, 5].map(n => `<button value="${n}">${
 const sim = { speed: 1.3, factor: 1, noise: 4 };
 let run = null, finished = Log.saved(), trail = [];
 const message = text => { $('msg').textContent = text ?? ''; $('msg').hidden = !text; };
+
+// ---- heart rate: the iPhone app calls window.onHeartRate for every sample from the watch ----
+const heart = new HeartRate(), CAL = 'aan-person';
+window.onHeartRate = (bpm, at) => { heart.add(bpm, at); showHeart(); };
+let person = null; try { person = parsePerson(localStorage.getItem(CAL)); } catch { /* none stored */ }
+function showHeart() {
+  const s = heart.get(Date.now() / 1000), now = s ? `${Math.round(s.bpm)} bpm` : 'no data';
+  $('sHr').textContent = now + (run && s && !run.workload ? ' (not used)' : '');
+  $('calState').textContent = `${now}, ${person ? 'calibrated for ' + person.participant : 'no calibration'}`;
+}
+$('calSave').onclick = () => {
+  try { person = parsePerson($('calText').value); localStorage.setItem(CAL, JSON.stringify(person)); $('calText').value = ''; message(); } catch (e) { message(e.message); }
+  showHeart();
+};
+$('calClear').onclick = () => { person = null; localStorage.removeItem(CAL); showHeart(); };
+setInterval(showHeart, 1000);
 
 function syncUi() {
   const on = !!run;
@@ -35,6 +52,9 @@ async function start() {
   trail = [];
   run = { mode, leg, beacon, source, condition: value('condition'), nav: new Navigator(leg), filter: new LevelFilter(), movement: new MovementEstimator(),
     log: new Log({ participant: form.participant.value.trim(), mode, leg: leg.name, condition: value('condition') }), pending: null, last: performance.now(), t: 0, state: {}, quiet: false };
+  // Another person's calibration would give wrong levels, so the codes must match.
+  if (person?.participant === run.log.meta.participant) run.workload = new WorkloadEstimator(person, leg);
+  else if (person) message(`The calibration belongs to ${person.participant}, so heart rate is only recorded.`);
   document.querySelector('input[name=level][value=auto]').checked = true; $('halt').textContent = 'Stop walking'; $('rating').hidden = $('noteBox').hidden = true;
   run.timer = setInterval(tick, 100);
   run.log.row(0, {}, 'start', navigator.userAgent);
@@ -70,7 +90,9 @@ function update() {
   if (r.stale !== run.quiet) { run.quiet = r.stale; run.log.row(r.t, run.state, r.stale ? 'gps_lost' : 'gps_back', r.accuracy); }
   if (r.stale) { run.beacon.set(null); run.cue = null; return; }      // a wrong direction is worse than silence
   const out = run.nav.update(r.t, r.pos, r.heading, r.speed), choice = value('level');
-  const raw = choice === 'auto' ? run.movement.update(r.t, r.speed, out) : choice;
+  const beat = heart.get(Date.now() / 1000), byMovement = run.movement.update(r.t, r.speed, out);
+  const byHeart = run.workload?.update(r.t, beat?.bpm ?? null, r.speed, out.along); // null without fresh heart rate: movement takes over
+  const raw = choice === 'auto' ? byHeart?.level ?? byMovement : choice;
   // The experimenter's choice applies at once; the automatic one is held for the dwell time.
   const level = choice === 'auto' ? run.filter.update(r.t, raw) : (run.filter.level = raw);
   const cue = run.condition === 'adaptive' ? adaptiveCue(level, out) : staticCue(out);
@@ -80,7 +102,8 @@ function update() {
   run.state = { lat: f(r.pos[0], 6), lon: f(r.pos[1], 6), accuracy: f(r.accuracy, 1), speed: f(r.speed, 2), compass: f(r.compass, 0), course: f(r.course, 0), heading: f(r.heading, 0), heading_source: r.headingSource,
     target: out.index + (out.target.name ? ' ' + out.target.name : ''), distance: f(out.distance, 1), angle: f(out.angle, 0), off_course: +out.offCourse,
     turn_distance: f(out.turnDistance, 0), along: f(out.along, 1), off_path: f(out.offPath, 1),
-    level, level_source: choice === 'auto' ? 'movement' : 'manual', strategy: cue.strategy, rate: cue.rate, gain_db: f(cue.gainDb, 1) };
+    level, level_source: choice !== 'auto' ? 'manual' : byHeart ? 'heart_rate' : 'movement', strategy: cue.strategy, rate: cue.rate, gain_db: f(cue.gainDb, 1),
+    hr: f(beat?.bpm, 0), hr_time: f(beat?.at, 1), z: f(byHeart?.z, 2) };
   if (run.lastStrategy !== cue.strategy) { run.log.row(r.t, run.state, 'cue', cue.strategy); run.lastStrategy = cue.strategy; }
   for (const p of out.reached) { run.log.row(r.t, run.state, 'reached', `${p.index} ${p.name ?? 'guide point'} (${p.how})`); if (p.name) askRating(p); }
   run.log.row(r.t, run.state);
@@ -173,6 +196,6 @@ function draw() {
   }
 }
 new ResizeObserver(draw).observe(canvas);
-syncUi(); draw();
+syncUi(); showHeart(); draw();
 if (finished) message('A log from an earlier walk is still stored on this device.');
 window.app = { get run() { return run; }, get finished() { return finished; }, sim };
